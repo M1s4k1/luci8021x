@@ -7,8 +7,11 @@ msgstr "IEEE 802.1X 客户端"
 msgid "EAP method"
 msgstr "EAP 方法"
 
-msgid "Outer EAP method, e.g. PEAP, TTLS, TLS or MD5. Leave empty to let wpa_supplicant negotiate any compiled-in method."
-msgstr "外层 EAP 方法，例如 PEAP、TTLS、TLS 或 MD5。留空则由 wpa_supplicant 自动协商已编译的方法。"
+msgid "Outer EAP method required by the authentication server. Choose Automatic to let wpa_supplicant negotiate any compiled-in method."
+msgstr "认证服务器要求的外层 EAP 方法。选择“自动”则交由 wpa_supplicant 协商已编译支持的方法。"
+
+msgid "Automatic"
+msgstr "自动"
 
 msgid "Identity"
 msgstr "用户名"

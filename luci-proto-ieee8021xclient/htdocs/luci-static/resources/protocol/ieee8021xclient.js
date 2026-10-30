@@ -35,10 +35,23 @@ return network.registerProtocol('ieee8021xclient', {
 	renderFormOptions: function(s) {
 		var o;
 
-		o = s.taboption('general', form.Value, 'eap', _('EAP method'),
-			_('Outer EAP method, e.g. PEAP, TTLS, TLS or MD5. Leave empty to ' +
-			  'let wpa_supplicant negotiate any compiled-in method.'));
-		o.placeholder = 'PEAP';
+		// 用下拉而不是自由文本框：wpa_supplicant 的 eap= 只认固定的一组方法名，
+		// 手输错一个字母（如 "PEAP "、"Eap-Ttls"）在界面上毫无提示，只会在
+		// 认证时静默失败，很难排障。这里把常用方法穷举出来，从源头杜绝笔误。
+		o = s.taboption('general', form.ListValue, 'eap', _('EAP method'),
+			_('Outer EAP method required by the authentication server. Choose ' +
+			  'Automatic to let wpa_supplicant negotiate any compiled-in method.'));
+		o.value('', _('Automatic'));
+		o.value('PEAP', 'PEAP');
+		o.value('TTLS', 'TTLS');
+		o.value('TLS', 'TLS');
+		o.value('MSCHAPV2', 'MSCHAPV2');
+		o.value('GTC', 'GTC');
+		o.value('MD5', 'MD5');
+		o.value('FAST', 'FAST');
+		o.value('LEAP', 'LEAP');
+		o.value('PWD', 'PWD');
+		o.value('IKEV2', 'IKEV2');
 
 		o = s.taboption('general', form.Value, 'identity', _('Identity'),
 			_('Username sent to the authentication server.'));

@@ -156,7 +156,11 @@ proto_ieee8021xclient_teardown() {
 		;;
 	esac
 
-	ubus call wpa_supplicant config_remove "{\"iface\":\"$ifname\"}"
+	# config_remove 失败会让接口残留在 wpa_supplicant 里，下一次 config_add 可能因此失败，
+	# 表现为"配好了但一直认证不上"。显式检查并落日志，不要静默吞掉。
+	if ! ubus call wpa_supplicant config_remove "{\"iface\":\"$ifname\"}" >/dev/null 2>&1; then
+		_ieee8021xclient_log "config_remove failed (interface $interface, device $ifname); stale supplicant state may remain"
+	fi
 	rm -f "/var/run/ieee8021xclient-$interface.ifname"
 }
 
