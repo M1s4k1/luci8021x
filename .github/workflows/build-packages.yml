@@ -68,8 +68,14 @@ jobs:
               echo "exit 0" >> "$W/post-install.sh"
               chmod 755 "$W/post-install.sh"
 
-              VER="${PKG_VERSION:-5}"
-              REL="${PKG_RELEASE:-0}"
+              # 版本号一律从 Makefile 读取，避免产物版本与仓库里的 PKG_RELEASE 漂移。
+              # 注意 docker run 没有 -e 透传环境变量，所以不能用 ${PKG_VERSION} 这类外部变量。
+              VER=$(sed -n "s/^PKG_VERSION:=//p" net/ieee8021xclient/Makefile)
+              REL=$(sed -n "s/^PKG_RELEASE:=//p" net/ieee8021xclient/Makefile)
+              LUCI_REL=$(sed -n "s/^PKG_RELEASE:=//p" luci-proto-ieee8021xclient/Makefile)
+              VER="${VER:-5}"
+              REL="${REL:-0}"
+              LUCI_REL="${LUCI_REL:-1}"
 
               apk mkpkg --files "$W/p1" \
                 --info name:ieee8021xclient \
@@ -85,7 +91,7 @@ jobs:
 
               apk mkpkg --files "$W/p2" \
                 --info name:luci-proto-ieee8021xclient \
-                --info version:1-r0 \
+                --info "version:1-r${LUCI_REL}" \
                 --info arch:noarch \
                 --info "description:LuCI support for the wired IEEE 802.1X client protocol" \
                 --info license:GPL-2.0-or-later \
@@ -94,7 +100,7 @@ jobs:
                 --info url:https://github.com/openwrt/packages \
                 --info depends:ieee8021xclient \
                 --script "post-install:$W/post-install.sh" \
-                --output dist/apk-v3/luci-proto-ieee8021xclient-1-r0.apk
+                --output "dist/apk-v3/luci-proto-ieee8021xclient-1-r${LUCI_REL}.apk"
             '
 
       - name: 校验产物是 APKv3（文件头 ADB）
@@ -120,8 +126,13 @@ jobs:
       - name: 手动打包 IPK
         run: |
           mkdir -p dist/ipk
-          VER="${PKG_VERSION:-5}"
-          REL="${PKG_RELEASE:-0}"
+          # 版本号从 Makefile 读取，避免产物版本与仓库里的 PKG_RELEASE 漂移
+          VER=$(sed -n 's/^PKG_VERSION:=//p' net/ieee8021xclient/Makefile)
+          REL=$(sed -n 's/^PKG_RELEASE:=//p' net/ieee8021xclient/Makefile)
+          LUCI_REL=$(sed -n 's/^PKG_RELEASE:=//p' luci-proto-ieee8021xclient/Makefile)
+          VER="${VER:-5}"
+          REL="${REL:-0}"
+          LUCI_REL="${LUCI_REL:-1}"
 
           # 1. ieee8021xclient
           W=/tmp/ipk-ieee
@@ -159,7 +170,7 @@ jobs:
           chmod 644 "$W/data/www/luci-static/resources/protocol/ieee8021xclient.js"
           
           echo "Package: luci-proto-ieee8021xclient" > "$W/control/control"
-          echo "Version: 1-r0" >> "$W/control/control"
+          echo "Version: 1-r${LUCI_REL}" >> "$W/control/control"
           echo "Depends: ieee8021xclient" >> "$W/control/control"
           echo "Architecture: all" >> "$W/control/control"
           echo "Maintainer: David Yang <mmyangfl@gmail.com>" >> "$W/control/control"
@@ -175,8 +186,8 @@ jobs:
           
           (cd "$W/data" && tar -czf ../data.tar.gz .)
           (cd "$W/control" && tar -czf ../control.tar.gz .)
-          (cd "$W" && tar -czf "luci-proto-ieee8021xclient_1-r0_all.ipk" debian-binary data.tar.gz control.tar.gz)
-          cp "$W/luci-proto-ieee8021xclient_1-r0_all.ipk" dist/ipk/
+          (cd "$W" && tar -czf "luci-proto-ieee8021xclient_1-r${LUCI_REL}_all.ipk" debian-binary data.tar.gz control.tar.gz)
+          cp "$W/luci-proto-ieee8021xclient_1-r${LUCI_REL}_all.ipk" dist/ipk/
 
       - uses: actions/upload-artifact@v4
         with:

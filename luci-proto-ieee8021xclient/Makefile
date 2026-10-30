@@ -16,7 +16,7 @@ LUCI_DEPENDS:=+ieee8021xclient
 LUCI_PKGARCH:=all
 
 PKG_NAME:=luci-proto-ieee8021xclient
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 PKG_LICENSE:=GPL-2.0-or-later
 PKG_MAINTAINER:=David Yang <mmyangfl@gmail.com>
 
