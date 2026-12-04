@@ -2,7 +2,9 @@ name: Build packages
 
 on:
   push:
+    branches: [ main ]
     tags: [ 'v*' ]
+  pull_request:
   workflow_dispatch:
 
 jobs:
@@ -16,7 +18,16 @@ jobs:
       - name: Shell 语法检查
         run: |
           sh -n net/ieee8021xclient/files/ieee8021xclient.sh
+          sh -n packaging/post-install.sh
+          sh -n packaging/post-deinstall.sh
           echo "shell 语法 OK"
+
+      - name: ShellCheck
+        run: |
+          # SC1091 找不到 netifd 的库文件；SC3043 local 在 netifd 协议脚本里是常规用法；
+          # SC2034 no_proto_task 由 netifd 读取，不在本文件里出现。
+          shellcheck -e SC1091,SC3043,SC2034 net/ieee8021xclient/files/ieee8021xclient.sh
+          shellcheck packaging/post-install.sh packaging/post-deinstall.sh
 
       - name: LuCI 协议脚本语法检查
         run: |
@@ -27,21 +38,50 @@ jobs:
           grep -q 'return network.registerProtocol' "$JS" \
             || { echo "!! 协议文件必须 return network.registerProtocol(...)"; exit 1; }
 
+      - name: 翻译文件校验
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y gettext
+          msgfmt -c -o /dev/null luci-proto-ieee8021xclient/po/zh_Hans/ieee8021xclient.po
 
+      - name: Makefile 版本号检查
+        run: |
+          for f in net/ieee8021xclient/Makefile luci-proto-ieee8021xclient/Makefile; do
+            grep -q '^PKG_VERSION:=' "$f" || { echo "!! $f 缺少 PKG_VERSION"; exit 1; }
+            grep -q '^PKG_RELEASE:=' "$f" || { echo "!! $f 缺少 PKG_RELEASE"; exit 1; }
+          done
 
-  # OpenWrt / ImmortalWrt 25.12+ 只接受 APKv3，必须用 Alpine 官方 apk-tools 生成
+  # OpenWrt / ImmortalWrt 25.12+ 只接受 APKv3。apk-tools 3 从 Alpine 3.23 起才有，
+  # 所以镜像固定在 3.23，产物仍由下面的文件头校验兜底。
   apk-v3:
     name: APKv3（25.12+）
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
+      - name: 编译 po2lmo 并生成中文翻译
+        run: |
+          # po2lmo 是 luci-base 自带的工具，仓库里没有，固定一个 luci 提交取源码编译。
+          LUCI_REF=aa4865e8e6472d6ba68e541688065fc2235bbd83
+          S=/tmp/po2lmo
+          rm -rf "$S" && mkdir -p "$S/src/lib" "$S/src/contrib" build
+          base="https://raw.githubusercontent.com/openwrt/luci/$LUCI_REF/modules/luci-base/src"
+          for f in po2lmo.c lib/lmo.c lib/lmo.h lib/plural_formula.y contrib/lemon.c contrib/lempar.c; do
+            curl -fsSL "$base/$f" -o "$S/src/$f"
+          done
+          cc -std=gnu17 -o "$S/src/contrib/lemon" "$S/src/contrib/lemon.c"
+          (cd "$S/src" && ./contrib/lemon -q lib/plural_formula.y)
+          cc -O2 -o "$S/po2lmo" "$S/src/po2lmo.c" "$S/src/lib/lmo.c" "$S/src/lib/plural_formula.c"
+          "$S/po2lmo" luci-proto-ieee8021xclient/po/zh_Hans/ieee8021xclient.po \
+            build/ieee8021xclient.zh-cn.lmo
+          ls -l build/
+
       - name: 用 Alpine 官方 apk-tools 打包
         run: |
           mkdir -p dist/apk-v3
           docker run --rm \
             -v "$PWD:/work" -w /work \
-            alpine:edge \
+            alpine:3.23 \
             sh -c '
               set -e
               apk --version
@@ -51,7 +91,10 @@ jobs:
               W=/tmp/apkbuild
               rm -rf "$W"
               mkdir -p "$W/p1/lib/netifd/proto" \
-                       "$W/p2/www/luci-static/resources/protocol"
+                       "$W/p2/www/luci-static/resources/protocol" \
+                       "$W/p3/usr/lib/lua/luci/i18n" \
+                       "$W/p3/etc/uci-defaults" \
+                       "$W/bin"
 
               cp net/ieee8021xclient/files/ieee8021xclient.sh \
                  "$W/p1/lib/netifd/proto/ieee8021xclient.sh"
@@ -61,21 +104,24 @@ jobs:
                  "$W/p2/www/luci-static/resources/protocol/ieee8021xclient.js"
               chmod 644 "$W/p2/www/luci-static/resources/protocol/ieee8021xclient.js"
 
-              # Create post-install script to restart services
-              echo "#!/bin/sh" > "$W/post-install.sh"
-              echo "/etc/init.d/network restart" >> "$W/post-install.sh"
-              echo "/etc/init.d/rpcd restart" >> "$W/post-install.sh"
-              echo "exit 0" >> "$W/post-install.sh"
-              chmod 755 "$W/post-install.sh"
+              cp build/ieee8021xclient.zh-cn.lmo \
+                 "$W/p3/usr/lib/lua/luci/i18n/ieee8021xclient.zh-cn.lmo"
+              chmod 644 "$W/p3/usr/lib/lua/luci/i18n/ieee8021xclient.zh-cn.lmo"
+              cp packaging/luci-i18n-ieee8021xclient-zh-cn \
+                 "$W/p3/etc/uci-defaults/luci-i18n-ieee8021xclient-zh-cn"
+              chmod 644 "$W/p3/etc/uci-defaults/luci-i18n-ieee8021xclient-zh-cn"
+
+              cp packaging/post-install.sh packaging/post-deinstall.sh "$W/bin/"
+              chmod 755 "$W/bin/post-install.sh" "$W/bin/post-deinstall.sh"
 
               # 版本号一律从 Makefile 读取，避免产物版本与仓库里的 PKG_RELEASE 漂移。
               # 注意 docker run 没有 -e 透传环境变量，所以不能用 ${PKG_VERSION} 这类外部变量。
               VER=$(sed -n "s/^PKG_VERSION:=//p" net/ieee8021xclient/Makefile)
               REL=$(sed -n "s/^PKG_RELEASE:=//p" net/ieee8021xclient/Makefile)
-              LUCI_REL=$(sed -n "s/^PKG_RELEASE:=//p" luci-proto-ieee8021xclient/Makefile)
-              VER="${VER:-5}"
-              REL="${REL:-0}"
-              LUCI_REL="${LUCI_REL:-1}"
+              LVER=$(sed -n "s/^PKG_VERSION:=//p" luci-proto-ieee8021xclient/Makefile)
+              LREL=$(sed -n "s/^PKG_RELEASE:=//p" luci-proto-ieee8021xclient/Makefile)
+              [ -n "$VER" ] && [ -n "$REL" ] && [ -n "$LVER" ] && [ -n "$LREL" ] \
+                || { echo "!! Makefile 缺少 PKG_VERSION/PKG_RELEASE"; exit 1; }
 
               apk mkpkg --files "$W/p1" \
                 --info name:ieee8021xclient \
@@ -84,23 +130,37 @@ jobs:
                 --info "description:Wired 802.1x client config support in /etc/config/network" \
                 --info license:GPL-2.0-or-later \
                 --info origin:ieee8021xclient \
-                --info "maintainer:David Yang <mmyangfl@gmail.com>" \
-                --info url:https://github.com/openwrt/packages \
-                --script "post-install:$W/post-install.sh" \
+                --info "maintainer:David Yang <mmyangfl@gmail.com>, M1s4k1 <kunxiaodan@gmail.com>" \
+                --info url:https://github.com/M1s4k1/luci8021x \
+                --info "depends:wpa-supplicant" \
+                --script "post-install:$W/bin/post-install.sh" \
+                --script "post-deinstall:$W/bin/post-deinstall.sh" \
                 --output "dist/apk-v3/ieee8021xclient-${VER}-r${REL}.apk"
 
               apk mkpkg --files "$W/p2" \
                 --info name:luci-proto-ieee8021xclient \
-                --info "version:1-r${LUCI_REL}" \
+                --info "version:${LVER}-r${LREL}" \
                 --info arch:noarch \
                 --info "description:LuCI support for the wired IEEE 802.1X client protocol" \
                 --info license:GPL-2.0-or-later \
                 --info origin:luci-proto-ieee8021xclient \
-                --info "maintainer:David Yang <mmyangfl@gmail.com>" \
-                --info url:https://github.com/openwrt/packages \
-                --info depends:ieee8021xclient \
-                --script "post-install:$W/post-install.sh" \
-                --output "dist/apk-v3/luci-proto-ieee8021xclient-1-r${LUCI_REL}.apk"
+                --info "maintainer:M1s4k1 <kunxiaodan@gmail.com>" \
+                --info url:https://github.com/M1s4k1/luci8021x \
+                --info "depends:ieee8021xclient luci-base" \
+                --script "post-install:$W/bin/post-install.sh" \
+                --output "dist/apk-v3/luci-proto-ieee8021xclient-${LVER}-r${LREL}.apk"
+
+              apk mkpkg --files "$W/p3" \
+                --info name:luci-i18n-ieee8021xclient-zh-cn \
+                --info "version:${LVER}-r${LREL}" \
+                --info arch:noarch \
+                --info "description:Translation for luci-proto-ieee8021xclient - 简体中文 (Simplified Chinese)" \
+                --info license:GPL-2.0-or-later \
+                --info origin:luci-i18n-ieee8021xclient-zh-cn \
+                --info "maintainer:M1s4k1 <kunxiaodan@gmail.com>" \
+                --info url:https://github.com/M1s4k1/luci8021x \
+                --info "depends:luci-proto-ieee8021xclient" \
+                --output "dist/apk-v3/luci-i18n-ieee8021xclient-zh-cn-${LVER}-r${LREL}.apk"
             '
 
       - name: 校验产物是 APKv3（文件头 ADB）
@@ -123,39 +183,53 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: 编译 po2lmo 并生成中文翻译
+        run: |
+          # po2lmo 是 luci-base 自带的工具，仓库里没有，固定一个 luci 提交取源码编译。
+          LUCI_REF=aa4865e8e6472d6ba68e541688065fc2235bbd83
+          S=/tmp/po2lmo
+          rm -rf "$S" && mkdir -p "$S/src/lib" "$S/src/contrib" build
+          base="https://raw.githubusercontent.com/openwrt/luci/$LUCI_REF/modules/luci-base/src"
+          for f in po2lmo.c lib/lmo.c lib/lmo.h lib/plural_formula.y contrib/lemon.c contrib/lempar.c; do
+            curl -fsSL "$base/$f" -o "$S/src/$f"
+          done
+          cc -std=gnu17 -o "$S/src/contrib/lemon" "$S/src/contrib/lemon.c"
+          (cd "$S/src" && ./contrib/lemon -q lib/plural_formula.y)
+          cc -O2 -o "$S/po2lmo" "$S/src/po2lmo.c" "$S/src/lib/lmo.c" "$S/src/lib/plural_formula.c"
+          "$S/po2lmo" luci-proto-ieee8021xclient/po/zh_Hans/ieee8021xclient.po \
+            build/ieee8021xclient.zh-cn.lmo
+          ls -l build/
+
       - name: 手动打包 IPK
         run: |
           mkdir -p dist/ipk
           # 版本号从 Makefile 读取，避免产物版本与仓库里的 PKG_RELEASE 漂移
           VER=$(sed -n 's/^PKG_VERSION:=//p' net/ieee8021xclient/Makefile)
           REL=$(sed -n 's/^PKG_RELEASE:=//p' net/ieee8021xclient/Makefile)
-          LUCI_REL=$(sed -n 's/^PKG_RELEASE:=//p' luci-proto-ieee8021xclient/Makefile)
-          VER="${VER:-5}"
-          REL="${REL:-0}"
-          LUCI_REL="${LUCI_REL:-1}"
+          LVER=$(sed -n 's/^PKG_VERSION:=//p' luci-proto-ieee8021xclient/Makefile)
+          LREL=$(sed -n 's/^PKG_RELEASE:=//p' luci-proto-ieee8021xclient/Makefile)
+          [ -n "$VER" ] && [ -n "$REL" ] && [ -n "$LVER" ] && [ -n "$LREL" ] \
+            || { echo "!! Makefile 缺少 PKG_VERSION/PKG_RELEASE"; exit 1; }
 
           # 1. ieee8021xclient
           W=/tmp/ipk-ieee
           rm -rf "$W" && mkdir -p "$W/data/lib/netifd/proto" "$W/control"
           echo "2.0" > "$W/debian-binary"
-          
           cp net/ieee8021xclient/files/ieee8021xclient.sh "$W/data/lib/netifd/proto/ieee8021xclient.sh"
           chmod 755 "$W/data/lib/netifd/proto/ieee8021xclient.sh"
-          
-          echo "Package: ieee8021xclient" > "$W/control/control"
-          echo "Version: ${VER}-r${REL}" >> "$W/control/control"
-          echo "Architecture: all" >> "$W/control/control"
-          echo "Maintainer: David Yang <mmyangfl@gmail.com>" >> "$W/control/control"
-          echo "Description: Wired 802.1x client config support in /etc/config/network" >> "$W/control/control"
-          
-          echo "#!/bin/sh" > "$W/control/postinst"
-          echo "[ -n \"\${IPKG_INSTROOT}\" ] || {" >> "$W/control/postinst"
-          echo "  /etc/init.d/network restart" >> "$W/control/postinst"
-          echo "  /etc/init.d/rpcd restart" >> "$W/control/postinst"
-          echo "}" >> "$W/control/postinst"
-          echo "exit 0" >> "$W/control/postinst"
-          chmod 755 "$W/control/postinst"
-          
+          cp packaging/post-install.sh "$W/control/postinst"
+          cp packaging/post-deinstall.sh "$W/control/postrm"
+          chmod 755 "$W/control/postinst" "$W/control/postrm"
+          {
+            printf 'Package: ieee8021xclient\n'
+            printf 'Version: %s-r%s\n' "$VER" "$REL"
+            printf 'Architecture: all\n'
+            printf 'Maintainer: David Yang <mmyangfl@gmail.com>, M1s4k1 <kunxiaodan@gmail.com>\n'
+            printf 'License: GPL-2.0-or-later\n'
+            printf 'Homepage: https://github.com/M1s4k1/luci8021x\n'
+            printf 'Depends: wpa-supplicant\n'
+            printf 'Description: Wired 802.1x client config support in /etc/config/network\n'
+          } > "$W/control/control"
           (cd "$W/data" && tar -czf ../data.tar.gz .)
           (cd "$W/control" && tar -czf ../control.tar.gz .)
           (cd "$W" && tar -czf "ieee8021xclient_${VER}-r${REL}_all.ipk" debian-binary data.tar.gz control.tar.gz)
@@ -165,29 +239,47 @@ jobs:
           W=/tmp/ipk-luci
           rm -rf "$W" && mkdir -p "$W/data/www/luci-static/resources/protocol" "$W/control"
           echo "2.0" > "$W/debian-binary"
-          
           cp luci-proto-ieee8021xclient/htdocs/luci-static/resources/protocol/ieee8021xclient.js "$W/data/www/luci-static/resources/protocol/ieee8021xclient.js"
           chmod 644 "$W/data/www/luci-static/resources/protocol/ieee8021xclient.js"
-          
-          echo "Package: luci-proto-ieee8021xclient" > "$W/control/control"
-          echo "Version: 1-r${LUCI_REL}" >> "$W/control/control"
-          echo "Depends: ieee8021xclient" >> "$W/control/control"
-          echo "Architecture: all" >> "$W/control/control"
-          echo "Maintainer: David Yang <mmyangfl@gmail.com>" >> "$W/control/control"
-          echo "Description: LuCI support for the wired IEEE 802.1X client protocol" >> "$W/control/control"
-          
-          echo "#!/bin/sh" > "$W/control/postinst"
-          echo "[ -n \"\${IPKG_INSTROOT}\" ] || {" >> "$W/control/postinst"
-          echo "  /etc/init.d/network restart" >> "$W/control/postinst"
-          echo "  /etc/init.d/rpcd restart" >> "$W/control/postinst"
-          echo "}" >> "$W/control/postinst"
-          echo "exit 0" >> "$W/control/postinst"
+          cp packaging/post-install.sh "$W/control/postinst"
           chmod 755 "$W/control/postinst"
-          
+          {
+            printf 'Package: luci-proto-ieee8021xclient\n'
+            printf 'Version: %s-r%s\n' "$LVER" "$LREL"
+            printf 'Architecture: all\n'
+            printf 'Maintainer: M1s4k1 <kunxiaodan@gmail.com>\n'
+            printf 'License: GPL-2.0-or-later\n'
+            printf 'Homepage: https://github.com/M1s4k1/luci8021x\n'
+            printf 'Depends: ieee8021xclient, luci-base\n'
+            printf 'Description: LuCI support for the wired IEEE 802.1X client protocol\n'
+          } > "$W/control/control"
           (cd "$W/data" && tar -czf ../data.tar.gz .)
           (cd "$W/control" && tar -czf ../control.tar.gz .)
-          (cd "$W" && tar -czf "luci-proto-ieee8021xclient_1-r${LUCI_REL}_all.ipk" debian-binary data.tar.gz control.tar.gz)
-          cp "$W/luci-proto-ieee8021xclient_1-r${LUCI_REL}_all.ipk" dist/ipk/
+          (cd "$W" && tar -czf "luci-proto-ieee8021xclient_${LVER}-r${LREL}_all.ipk" debian-binary data.tar.gz control.tar.gz)
+          cp "$W/luci-proto-ieee8021xclient_${LVER}-r${LREL}_all.ipk" dist/ipk/
+
+          # 3. luci-i18n-ieee8021xclient-zh-cn
+          W=/tmp/ipk-i18n
+          rm -rf "$W" && mkdir -p "$W/data/usr/lib/lua/luci/i18n" "$W/data/etc/uci-defaults" "$W/control"
+          echo "2.0" > "$W/debian-binary"
+          cp build/ieee8021xclient.zh-cn.lmo "$W/data/usr/lib/lua/luci/i18n/ieee8021xclient.zh-cn.lmo"
+          chmod 644 "$W/data/usr/lib/lua/luci/i18n/ieee8021xclient.zh-cn.lmo"
+          cp packaging/luci-i18n-ieee8021xclient-zh-cn "$W/data/etc/uci-defaults/luci-i18n-ieee8021xclient-zh-cn"
+          chmod 644 "$W/data/etc/uci-defaults/luci-i18n-ieee8021xclient-zh-cn"
+          {
+            printf 'Package: luci-i18n-ieee8021xclient-zh-cn\n'
+            printf 'Version: %s-r%s\n' "$LVER" "$LREL"
+            printf 'Architecture: all\n'
+            printf 'Maintainer: M1s4k1 <kunxiaodan@gmail.com>\n'
+            printf 'License: GPL-2.0-or-later\n'
+            printf 'Homepage: https://github.com/M1s4k1/luci8021x\n'
+            printf 'Depends: luci-proto-ieee8021xclient\n'
+            printf 'Description: Translation for luci-proto-ieee8021xclient - 简体中文 (Simplified Chinese)\n'
+          } > "$W/control/control"
+          (cd "$W/data" && tar -czf ../data.tar.gz .)
+          (cd "$W/control" && tar -czf ../control.tar.gz .)
+          (cd "$W" && tar -czf "luci-i18n-ieee8021xclient-zh-cn_${LVER}-r${LREL}_all.ipk" debian-binary data.tar.gz control.tar.gz)
+          cp "$W/luci-i18n-ieee8021xclient-zh-cn_${LVER}-r${LREL}_all.ipk" dist/ipk/
 
       - uses: actions/upload-artifact@v4
         with:

@@ -1,12 +1,13 @@
 'use strict';
 'require network';
-'require uci';
 'require form';
 
-// 注意：LuCI 会把协议文件当模块加载，工厂函数必须返回一个构造函数，
-// 因此这里必须写成 `return network.registerProtocol(...)`。
-// 少了 return，或者文件未正确安装（例如路径错误导致 404 返回 HTML），
-// 都会报：TypeError: "protocol.ieee8021xclient" factory yields invalid constructor
+network.registerErrorCode('WPA_SUPPLICANT_UNAVAILABLE', _('wpa_supplicant is not available'));
+network.registerErrorCode('CONFIG_REMOVE_FAILED', _('Could not remove the previous supplicant interface'));
+network.registerErrorCode('CONFIG_WRITE_FAILED', _('Could not write the supplicant configuration'));
+network.registerErrorCode('CONFIG_ADD_FAILED', _('Could not add the interface to wpa_supplicant'));
+network.registerErrorCode('PROTO_UPDATE_FAILED', _('Could not report the interface state to netifd'));
+
 return network.registerProtocol('ieee8021xclient', {
 	getI18n: function() {
 		return _('IEEE 802.1X Client');
@@ -35,19 +36,17 @@ return network.registerProtocol('ieee8021xclient', {
 	renderFormOptions: function(s) {
 		var o;
 
-		// 用下拉而不是自由文本框：wpa_supplicant 的 eap= 只认固定的一组方法名，
-		// 手输错一个字母（如 "PEAP "、"Eap-Ttls"）在界面上毫无提示，只会在
-		// 认证时静默失败，很难排障。这里把常用方法穷举出来，从源头杜绝笔误。
+		o = s.getOption('_net_device');
+		if (o)
+			o.noaliases = true;
+
 		o = s.taboption('general', form.ListValue, 'eap', _('EAP method'),
-			_('Outer EAP method required by the authentication server. Choose ' +
-			  'Automatic to let wpa_supplicant negotiate any compiled-in method.'));
-		o.value('', _('Automatic'));
+			_('Outer EAP method required by the authentication server.'));
+		o.rmempty = false;
+		o.default = 'PEAP';
 		o.value('PEAP', 'PEAP');
 		o.value('TTLS', 'TTLS');
 		o.value('TLS', 'TLS');
-		o.value('MSCHAPV2', 'MSCHAPV2');
-		o.value('GTC', 'GTC');
-		o.value('MD5', 'MD5');
 		o.value('FAST', 'FAST');
 		o.value('LEAP', 'LEAP');
 		o.value('PWD', 'PWD');
@@ -62,7 +61,8 @@ return network.registerProtocol('ieee8021xclient', {
 			_('Outer identity sent in clear text. Only useful with PEAP or TTLS.'));
 
 		o = s.taboption('general', form.Value, 'password', _('Password'),
-			_('Password or, with EAP-TLS, not needed if the private key is used.'));
+			_('Password. A hash: prefix is passed on as an NT hash and needs 32 hex digits; ' +
+			  'with EAP-TLS the private key can be used instead.'));
 		o.password = true;
 
 		o = s.taboption('general', form.ListValue, 'eapol_version', _('EAPOL version'),
@@ -84,6 +84,9 @@ return network.registerProtocol('ieee8021xclient', {
 		o = s.taboption('advanced', form.Value, 'ca_cert', _('CA certificate'),
 			_('Path to the trusted CA certificate file (PEM or DER) on this device.'));
 
+		o = s.taboption('advanced', form.Value, 'ca_path', _('CA certificate directory'),
+			_('Directory holding trusted CA certificates with hashed file names.'));
+
 		o = s.taboption('advanced', form.Value, 'client_cert', _('Client certificate'),
 			_('Path to the client certificate file (PEM or DER).'));
 
@@ -100,8 +103,20 @@ return network.registerProtocol('ieee8021xclient', {
 		o = s.taboption('advanced', form.Value, 'subject_match', _('Subject match'),
 			_('Substring that must be present in the subject of the server certificate.'));
 
+		o = s.taboption('advanced', form.Value, 'altsubject_match', _('Alternative subject match'),
+			_('Substring that must be present in a subjectAltName of the server certificate.'));
+
+		o = s.taboption('advanced', form.Value, 'domain_suffix_match', _('Domain suffix match'),
+			_('Suffix that the DNS name in the server certificate must end with, e.g. example.com.'));
+
+		o = s.taboption('advanced', form.Value, 'domain_match', _('Domain match'),
+			_('Exact DNS name that the server certificate must carry.'));
+
 		o = s.taboption('advanced', form.Value, 'ca_cert2', _('CA certificate (phase 2)'),
 			_('Like CA certificate, but for the inner EAP-TTLS or EAP-PEAP authentication.'));
+
+		o = s.taboption('advanced', form.Value, 'ca_path2', _('CA certificate directory (phase 2)'),
+			_('Like CA certificate directory, but for the inner authentication.'));
 
 		o = s.taboption('advanced', form.Value, 'client_cert2', _('Client certificate (phase 2)'),
 			_('Like client certificate, but for the inner authentication.'));
@@ -109,7 +124,7 @@ return network.registerProtocol('ieee8021xclient', {
 		o = s.taboption('advanced', form.Value, 'private_key2', _('Private key (phase 2)'),
 			_('Like private key, but for the inner authentication.'));
 
-		o = s.taboption('advanced', form.Value, 'private_key2_passwd', _('Private key password (phase 2)'),
+		o = s.taboption('advanced', form.Value, 'private_key_passwd2', _('Private key password (phase 2)'),
 			_('Like private key password, but for the inner authentication.'));
 		o.password = true;
 
@@ -118,5 +133,14 @@ return network.registerProtocol('ieee8021xclient', {
 
 		o = s.taboption('advanced', form.Value, 'subject_match2', _('Subject match (phase 2)'),
 			_('Like subject match, but for the inner authentication.'));
+
+		o = s.taboption('advanced', form.Value, 'altsubject_match2', _('Alternative subject match (phase 2)'),
+			_('Like alternative subject match, but for the inner authentication.'));
+
+		o = s.taboption('advanced', form.Value, 'domain_suffix_match2', _('Domain suffix match (phase 2)'),
+			_('Like domain suffix match, but for the inner authentication.'));
+
+		o = s.taboption('advanced', form.Value, 'domain_match2', _('Domain match (phase 2)'),
+			_('Like domain match, but for the inner authentication.'));
 	}
 });

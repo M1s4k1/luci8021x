@@ -7,11 +7,8 @@ msgstr "IEEE 802.1X 客户端"
 msgid "EAP method"
 msgstr "EAP 方法"
 
-msgid "Outer EAP method required by the authentication server. Choose Automatic to let wpa_supplicant negotiate any compiled-in method."
-msgstr "认证服务器要求的外层 EAP 方法。选择“自动”则交由 wpa_supplicant 协商已编译支持的方法。"
-
-msgid "Automatic"
-msgstr "自动"
+msgid "Outer EAP method required by the authentication server."
+msgstr "认证服务器要求的外层 EAP 方法。"
 
 msgid "Identity"
 msgstr "用户名"
@@ -28,8 +25,8 @@ msgstr "明文发送的外层用户名，仅在使用 PEAP 或 TTLS 时有意义
 msgid "Password"
 msgstr "密码"
 
-msgid "Password or, with EAP-TLS, not needed if the private key is used."
-msgstr "密码；使用 EAP-TLS 且已配置私钥时可留空。"
+msgid "Password. A hash: prefix is passed on as an NT hash and needs 32 hex digits; with EAP-TLS the private key can be used instead."
+msgstr "密码。以 hash: 开头时按 NT 哈希传给 wpa_supplicant，需要 32 位十六进制；使用 EAP-TLS 时可改用私钥。"
 
 msgid "EAPOL version"
 msgstr "EAPOL 版本"
@@ -135,3 +132,66 @@ msgstr "主题匹配（阶段 2）"
 
 msgid "Like subject match, but for the inner authentication."
 msgstr "同主题匹配，但用于内层认证。"
+
+msgid "CA certificate directory"
+msgstr "CA 证书目录"
+
+msgid "Directory holding trusted CA certificates with hashed file names."
+msgstr "存放受信任 CA 证书的目录，文件名为哈希值。"
+
+msgid "Alternative subject match"
+msgstr "备用主题匹配"
+
+msgid "Substring that must be present in a subjectAltName of the server certificate."
+msgstr "服务器证书某个 subjectAltName 中必须包含的字符串。"
+
+msgid "Domain suffix match"
+msgstr "域名后缀匹配"
+
+msgid "Suffix that the DNS name in the server certificate must end with, e.g. example.com."
+msgstr "服务器证书中的 DNS 名称必须以此后缀结尾，例如 example.com。"
+
+msgid "Domain match"
+msgstr "域名精确匹配"
+
+msgid "Exact DNS name that the server certificate must carry."
+msgstr "服务器证书必须携带的完整 DNS 名称。"
+
+msgid "CA certificate directory (phase 2)"
+msgstr "CA 证书目录（阶段 2）"
+
+msgid "Like CA certificate directory, but for the inner authentication."
+msgstr "同 CA 证书目录，但用于内层认证。"
+
+msgid "Alternative subject match (phase 2)"
+msgstr "备用主题匹配（阶段 2）"
+
+msgid "Like alternative subject match, but for the inner authentication."
+msgstr "同备用主题匹配，但用于内层认证。"
+
+msgid "Domain suffix match (phase 2)"
+msgstr "域名后缀匹配（阶段 2）"
+
+msgid "Like domain suffix match, but for the inner authentication."
+msgstr "同域名后缀匹配，但用于内层认证。"
+
+msgid "Domain match (phase 2)"
+msgstr "域名精确匹配（阶段 2）"
+
+msgid "Like domain match, but for the inner authentication."
+msgstr "同域名精确匹配，但用于内层认证。"
+
+msgid "wpa_supplicant is not available"
+msgstr "wpa_supplicant 不可用"
+
+msgid "Could not remove the previous supplicant interface"
+msgstr "无法移除上一次注册的 supplicant 接口"
+
+msgid "Could not write the supplicant configuration"
+msgstr "无法写入 wpa_supplicant 配置"
+
+msgid "Could not add the interface to wpa_supplicant"
+msgstr "无法把接口添加到 wpa_supplicant"
+
+msgid "Could not report the interface state to netifd"
+msgstr "无法把接口状态上报给 netifd"
